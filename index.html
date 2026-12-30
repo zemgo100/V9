@@ -1,0 +1,81 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><title>Ruta GNC</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#000;color:#eee;font:16px -apple-system,sans-serif;padding:calc(12px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom));max-width:520px;margin:auto}
+section{background:#0e1419;border-radius:16px;padding:14px;margin-bottom:10px}.row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+small{color:#8a9aa8}.big{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums}h2{font-size:15px;margin:0 0 10px}
+#bar{height:18px;background:#24313b;border-radius:9px;overflow:hidden;margin:10px 0}#fill{height:100%;background:#4fd1a1}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center}.grid b{display:block;font-size:19px}
+label{display:block;font-size:12px;color:#8a9aa8;margin-bottom:8px}input{display:block;width:100%;font-size:17px;padding:10px;margin-top:3px;background:#000;color:#fff;border:1px solid #34434f;border-radius:9px}
+button{font:600 15px -apple-system,sans-serif;width:100%;padding:14px;border:0;border-radius:11px;background:#22313d;color:#fff;margin-top:7px}#go{background:#4fd1a1;color:#000;font-size:18px}
+#black{display:none;position:fixed;inset:0;background:#000;color:#555;z-index:9;align-items:center;justify-content:center;text-align:center;font-size:28px}
+.trip{border-top:1px solid #24313b;padding:9px 0;font-size:14px}
+</style></head><body>
+<section><div class="row"><small>GNC restante</small><small id="range"></small></div><div class="big" id="left"></div><div id="bar"><div id="fill"></div></div><small id="spent"></small></section>
+<section><div class="grid"><div><small>Distancia</small><b id="km"></b></div><div><small>Tiempo</small><b id="time"></b></div><div><small>Velocidad</small><b id="speed">0</b></div></div>
+<button id="gps"></button><button id="go"></button><button id="screen">Pantalla negra (ahorro)</button><p><small id="msg">Listo.</small></p></section>
+<section><h2>Carga y rendimiento</h2>
+<label>Precio del GNC ($ por m³)<input id="price" inputmode="decimal"></label>
+<label>Pesos a cargar<input id="money" inputmode="decimal"></label>
+<label>m³ a cargar<input id="m3" inputmode="decimal"></label>
+<label>Rendimiento (km por m³)<input id="eff" inputmode="decimal"></label>
+<button id="add">Sumar esta carga al tanque</button><button id="set">El tanque tiene solo esta carga</button></section>
+<section><h2>Corregir distancia del viaje</h2><label>Km a sumar (o restar con −)<input id="fix" type="text"></label><button id="dofix">Aplicar</button></section>
+<section><h2>Historial</h2><div id="hist"></div><button id="copy">Copiar historial</button><button id="clear">Borrar historial</button></section>
+<div id="black"><div></div></div>
+<script>
+(()=>{'use strict';
+const $=i=>document.getElementById(i),HK='ruta_gnc_history_v2',SK='ruta_gnc_state_v8';
+const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const old=read('ruta_gnc_settings_v2',{});
+let S=read(SK,{price:old.unitPrice||1120,money:5000,eff:old.eff||11,tank:old.fuel||0,full:old.fuel||0,trip:null}),H=read(HK,[]),watch=null,timer=null,lock=null,speed=0,saved=0;
+const save=()=>{try{localStorage.setItem(SK,JSON.stringify(S));localStorage.setItem(HK,JSON.stringify(H))}catch(e){$('msg').textContent='No se pudo guardar.'}};
+const num=v=>parseFloat(String(v).replace('−','-').replace(',','.'))||0;
+const hms=s=>[s/3600,s%3600/60,s%60].map(n=>String(Math.floor(n)).padStart(2,'0')).join(':');
+const secs=()=>S.trip?(Date.now()-S.trip.start)/1000:0;
+const used=()=>S.trip?S.trip.km/S.eff:0;
+function draw(){const u=used(),left=Math.max(0,S.tank-u),km=S.trip?S.trip.km:0;
+$('left').textContent=left.toFixed(2)+' m³';$('range').textContent='Autonomía '+(left*S.eff).toFixed(0)+' km';
+$('fill').style.width=(S.full?Math.min(100,left/S.full*100):0)+'%';$('fill').style.background=left<S.full*.2?'#ff9f5a':'#4fd1a1';
+$('spent').textContent=`Gastado en este viaje: ${u.toFixed(2)} m³ · $${Math.round(u*S.price).toLocaleString('es-AR')}`;
+$('km').textContent=km.toFixed(2)+' km';$('time').textContent=hms(secs());$('speed').textContent=Math.round(speed)+' km/h';
+$('go').textContent=S.trip?'Finalizar y guardar':'Inicio viaje';$('gps').textContent=S.gps?'GPS activado (tocá para apagar)':'Activar GPS';
+$('black').firstChild.textContent=`${left.toFixed(2)} m³ · ${km.toFixed(1)} km · tocá para volver`}
+function history(){$('hist').innerHTML=H.length?H.slice().reverse().map(t=>`<div class="trip"><b>${t.date}</b><br>${Number(t.distance).toFixed(2)} km · ${t.duration} · ${Number(t.used).toFixed(2)} m³ · $${Math.round(t.cost).toLocaleString('es-AR')}${t.gap?`<br><small>${Number(t.gap).toFixed(2)} km estimados en línea recta</small>`:''}</div>`).join(''):'<small>Sin recorridos.</small>'}
+function dist(a,b){const r=Math.PI/180,x=Math.sin((b.lat-a.lat)*r/2),y=Math.sin((b.lon-a.lon)*r/2);return 12742000*Math.asin(Math.sqrt(x*x+Math.cos(a.lat*r)*Math.cos(b.lat*r)*y*y))}
+function fix(pos){const T=S.trip,c=pos.coords;if(!T){speed=c.speed>0?c.speed*3.6:0;$('msg').textContent=`GPS ±${Math.round(c.accuracy)} m`;draw();return}const p={lat:c.latitude,lon:c.longitude,t:pos.timestamp,acc:c.accuracy};
+speed=c.speed>0?c.speed*3.6:0;
+if(c.accuracy>40){$('msg').textContent=`Señal débil (±${Math.round(c.accuracy)} m).`;draw();return}
+const a=T.last,gap=T.seen&&p.t-T.seen>15000;T.seen=p.t;
+if(!a)T.last=p;else{const m=dist(a,p),dt=(p.t-a.t)/1000,still=c.speed!==null&&c.speed>=0&&c.speed<0.7;
+if(dt>0&&m/dt>55){if(dt<10)return;T.last=p}
+else if(gap){if(m>30){T.km+=m/1000;T.gap+=m/1000}T.last=p}
+else if(!still&&m>=Math.max(5,(c.accuracy+a.acc)*.35)){T.km+=m/1000;T.last=p}}
+$('msg').textContent=`GPS ±${Math.round(c.accuracy)} m`;if(Date.now()-saved>5000){saved=Date.now();save()}draw()}
+function fail(e){$('msg').textContent=e.code===1?'Permití la ubicación en Ajustes → Privacidad → Localización → Safari.':'Buscando señal GPS…'}
+function off(){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;clearInterval(timer);if(lock){lock.release().catch(()=>{});lock=null}}
+function on(){off();if(!(S.trip||S.gps)||document.hidden)return;watch=navigator.geolocation.watchPosition(fix,fail,{enableHighAccuracy:true,maximumAge:0,timeout:30000});timer=setInterval(draw,1000);
+if(navigator.wakeLock)navigator.wakeLock.request('screen').then(l=>lock=l).catch(()=>{})}
+$('go').onclick=()=>{if(!S.trip){S.gps=true;S.trip={start:Date.now(),km:0,gap:0,last:null,seen:0};on()}else{const T=S.trip,u=used();
+H.push({date:new Date().toLocaleString('es-AR'),distance:T.km,duration:hms(secs()),seconds:Math.floor(secs()),used:u,cost:u*S.price,gap:T.gap});S.tank=Math.max(0,S.tank-u);S.trip=null;S.gps=false;speed=0;off();history()}save();draw()};
+$('gps').onclick=()=>{if(S.trip&&S.gps){$('msg').textContent='Finalizá el viaje para apagar el GPS.';return}S.gps=!S.gps;speed=0;S.gps?on():off();save();draw()};
+for(const k of ['price','money','eff'])$(k).value=S[k];
+const calc=()=>{$('m3').value=S.price?(S.money/S.price).toFixed(2):''};calc();
+$('price').oninput=()=>{const v=num($('price').value);if(v>0){S.price=v;calc();save();draw()}};
+$('money').oninput=()=>{S.money=num($('money').value);calc();save()};
+$('m3').oninput=()=>{S.money=Math.round(num($('m3').value)*S.price*100)/100;$('money').value=S.money;save()};
+$('eff').oninput=()=>{const v=num($('eff').value);if(v>0){S.eff=v;save();draw()}};
+const load=add=>{const q=S.money/S.price;if(!(q>0))return;S.tank=(add?Math.max(0,S.tank-used()):0)+q+used();S.full=S.tank-used();save();draw();$('msg').textContent='Carga registrada.'};
+$('add').onclick=()=>load(true);$('set').onclick=()=>load(false);
+$('dofix').onclick=()=>{if(!S.trip)return $('msg').textContent='Iniciá un viaje primero.';S.trip.km=Math.max(0,S.trip.km+num($('fix').value));$('fix').value='';save();draw()};
+$('screen').onclick=()=>$('black').style.display='flex';$('black').onclick=()=>$('black').style.display='none';
+$('clear').onclick=()=>{if(confirm('¿Borrar el historial?')){H=[];save();history()}};
+$('copy').onclick=()=>{const t='Fecha;Km;Tiempo;m3;Pesos\n'+H.map(h=>[h.date,Number(h.distance).toFixed(2),h.duration,Number(h.used).toFixed(2),Math.round(h.cost)].join(';')).join('\n');navigator.clipboard.writeText(t).then(()=>$('msg').textContent='Historial copiado.').catch(()=>$('msg').textContent='No se pudo copiar.')};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){save();off()}else{on();draw()}});
+window.addEventListener('pagehide',save);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+history();draw();on();
+})();
+</script></body></html>
